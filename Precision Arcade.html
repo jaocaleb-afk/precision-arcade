@@ -1,0 +1,583 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Precision Arcade</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<style>:root{--bg:#11121c;--panel:#1b1d2c;--ink:#f1eee6;--dim:#8a8ea8;--gold:#ffb62e;--cyan:#4fd1ff;--green:#5ee59a;--red:#ff5470;--orange:#ff8a3d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px "Chakra Petch",system-ui,sans-serif;min-height:100vh;overflow-x:hidden}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding:14px 20px;border-bottom:1px solid #2a2d42}
+h1{font-size:20px;margin:0;letter-spacing:.04em}h1 b{color:var(--gold)}
+nav{display:flex;gap:6px;flex:1}
+nav button,.play,#trophy{background:var(--panel);color:var(--ink);border:1px solid #33375a;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer;transition:transform .1s,background .15s}
+nav button:hover,#trophy:hover{background:#262945}button:active{transform:scale(.96)}
+nav button.on{background:var(--gold);color:#1a1300;border-color:var(--gold)}
+button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+#lv{display:flex;gap:8px;align-items:center}#lv i{width:110px;height:6px;background:#2a2d42;border-radius:4px;overflow:hidden}
+#lv u{display:block;height:100%;background:var(--cyan);transition:width .5s}
+#set{display:flex;gap:10px;align-items:center;color:var(--dim)}
+#daily{padding:8px 20px;color:var(--dim);font-size:14px}#daily b{color:var(--gold)}
+#stage{position:relative;max-width:820px;margin:8px auto;padding:0 12px;touch-action:manipulation;user-select:none}
+.hud{display:flex;flex-wrap:wrap;gap:6px 22px;color:var(--dim);font-size:14px;padding:6px 2px}.hud b{color:var(--ink);font-size:20px}
+canvas.game{width:100%;display:block;background:#161828;border-radius:12px;border:1px solid #2a2d42}
+.hint{text-align:center;color:var(--dim);font-size:13px}
+#fx{position:fixed;inset:0;pointer-events:none;z-index:5}#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:6}
+.pop{position:fixed;left:50%;top:38%;z-index:7;pointer-events:none;font-size:clamp(26px,5vw,52px);font-weight:700;white-space:nowrap;transform:translate(-50%,-50%);animation:pop .95s ease-out forwards;text-shadow:0 3px 16px #000c}
+@keyframes pop{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}15%{transform:translate(-50%,-70%) scale(1.3);opacity:1}30%{transform:translate(-50%,-85%) scale(1)}100%{transform:translate(-50%,-260%) scale(.9);opacity:0}}
+.pop.perfect,.pop.bullseye{color:var(--gold);font-size:clamp(36px,7vw,72px)}.pop.excellent{color:var(--cyan)}.pop.great{color:var(--green)}.pop.good{color:var(--ink);font-size:clamp(22px,4vw,36px)}.pop.close{color:var(--orange)}.pop.miss{color:var(--red)}
+.over{position:absolute;inset:0;background:#0b0c14e6;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;z-index:4;animation:fade .35s}
+@keyframes fade{from{opacity:0;transform:scale(.97)}}
+.over .big{font-size:72px;font-weight:700}.over .pb{color:var(--gold);font-size:22px}.over ul{color:var(--dim);list-style:none;padding:0;text-align:center;margin:4px}
+.over .ach{color:var(--cyan)}.play{background:var(--gold);color:#1a1300;font-weight:700;font-size:20px;padding:14px 36px;margin-top:10px}
+#toasts{position:fixed;right:14px;top:14px;display:flex;flex-direction:column;gap:8px;z-index:8}
+.toast{background:var(--panel);border:1px solid var(--gold);border-radius:10px;padding:10px 16px;animation:slide .4s}.toast b{color:var(--gold)}
+@keyframes slide{from{transform:translateX(120%)}}
+#achs{max-width:820px;margin:10px auto;padding:12px 20px;background:var(--panel);border-radius:12px}#achs p{margin:6px 0;color:var(--dim)}#achs .got{color:var(--ink)}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}}
+</style></head><body>
+<header><h1>PRECISION<b>ARCADE</b></h1><nav id="tabs"></nav>
+<div id="lv"><span id="lvn"></span><i><u id="lvb"></u></i></div>
+<div id="set"><input id="vol" type="range" min="0" max="1" step=".05" aria-label="Master volume"><label><input id="sfx" type="checkbox"> SFX</label><button id="trophy" aria-label="Achievements">Achievements</button></div></header>
+<div id="daily"></div><main id="stage"></main><section id="achs" hidden></section>
+<canvas id="fx"></canvas><div id="flash"></div><div id="toasts"></div>
+<script>// Synthesised sound effects (no audio files). Context is created only after a player gesture.
+window.A = { games: {}, lockUntil: 0 };
+A.audio = (() => {
+  let ctx, master;
+  const S = () => A.store.data().set;
+  function init() {
+    if (ctx) return;
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain(); master.connect(ctx.destination); setVol();
+  }
+  function setVol() { if (master) master.gain.value = S().vol; }
+  function tone(f, t0, dur, type = 'sine', g = .3, f2) {
+    const t = ctx.currentTime + t0, o = ctx.createOscillator(), e = ctx.createGain();
+    const k = A.audio.pitch; o.type = type; o.frequency.setValueAtTime(f * k, t);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2 * k, t + dur);
+    e.gain.setValueAtTime(g, t); e.gain.exponentialRampToValueAtTime(.001, t + dur);
+    o.connect(e).connect(master); o.start(t); o.stop(t + dur);
+  }
+  const arp = (fs, step, dur, type, g) => fs.forEach((f, i) => tone(f, i * step, dur, type, g));
+  const P = {
+    tick: () => tone(660, 0, .05, 'square', .06),
+    good: () => arp([523, 659], .07, .14, 'triangle', .25),
+    great: () => arp([523, 659, 784], .06, .18, 'triangle', .28),
+    perfect: () => arp([523, 659, 784, 1047, 1319], .055, .28, 'triangle', .3),
+    fail: () => tone(220, 0, .5, 'sawtooth', .22, 55),
+    pb: () => arp([392, 523, 659, 784, 1047, 1319], .08, .35, 'sine', .3),
+    thud: v => tone(140, 0, .14, 'sine', .15 + .5 * v, 45),
+  };
+  function play(n, v = 1) {
+    if (!S().sfx) return;
+    init(); if (ctx.state === 'suspended') ctx.resume();
+    P[n] && P[n](v);
+  }
+  return { play, setVol, pitch: 1 }; // pitch rises with the player's streak
+})();
+
+// Particles, screen shake, flash, result text and toasts. All honour prefers-reduced-motion.
+A.fx = (() => {
+  const rm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cv = document.getElementById('fx'), c = cv.getContext('2d');
+  let ps = [];
+  const size = () => { cv.width = innerWidth; cv.height = innerHeight; };
+  addEventListener('resize', size); size();
+  function burst(x, y, n, col, power = 6) {
+    if (rm) n = Math.min(n, 6);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, s = 1 + Math.random() * power;
+      ps.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 1, col });
+    }
+  }
+  // Convert a point inside a game canvas to viewport coordinates.
+  function at(canvas, x, y) {
+    const r = canvas.getBoundingClientRect();
+    return [r.left + x * r.width / canvas.width, r.top + y * r.height / canvas.height];
+  }
+  (function frame() {
+    c.clearRect(0, 0, cv.width, cv.height);
+    ps = ps.filter(p => p.l > 0);
+    for (const p of ps) { p.x += p.vx; p.y += p.vy; p.vy += .12; p.l -= .02; c.globalAlpha = Math.max(p.l, 0); c.fillStyle = p.col; c.fillRect(p.x, p.y, 3, 3); }
+    requestAnimationFrame(frame);
+  })();
+  function pop(txt, cls, x, y) {
+    const e = document.createElement('div');
+    e.className = 'pop ' + (cls || ''); e.textContent = txt;
+    if (x !== undefined) { e.style.left = Math.min(Math.max(x, 110), innerWidth - 110) + 'px'; e.style.top = y + 'px'; }
+    document.body.appendChild(e); setTimeout(() => e.remove(), 1000);
+  }
+  function shake(el, m) {
+    if (rm) return;
+    el.animate([{ transform: `translate(${m}px,${-m}px)` }, { transform: `translate(${-m}px,${m}px)` }, { transform: 'none' }], { duration: 260 });
+  }
+  function flash(a = .3) { if (!rm) document.getElementById('flash').animate([{ opacity: a }, { opacity: 0 }], { duration: 300 }); }
+  function toast(title, sub) {
+    const e = document.createElement('div');
+    e.className = 'toast'; e.innerHTML = `<b>${title}</b><div>${sub}</div>`;
+    document.getElementById('toasts').appendChild(e); setTimeout(() => e.remove(), 3500);
+  }
+  return { rm, burst, at, pop, shake, flash, toast };
+})();
+
+// Persistent progress: XP, levels, records, achievements, stats and the daily challenge.
+A.store = (() => {
+  const K = 'precisionArcade.v1';
+  const def = () => ({ xp: 0, rec: {}, ach: {}, stats: {}, set: { vol: .7, sfx: true }, daily: {} });
+  let d; try { d = Object.assign(def(), JSON.parse(localStorage.getItem(K))); } catch (e) { d = def(); }
+  const save = () => { try { localStorage.setItem(K, JSON.stringify(d)); } catch (e) {} };
+  const level = () => Math.floor(Math.sqrt(d.xp / 60)) + 1;
+  const ACH = {
+    deadcenter: ['DEAD CENTER', 'Hit the exact center in Arrow Rush'],
+    sharp: ['SHARP EYE', 'Clear an Arrow Rush zone under 1%'],
+    unbreakable: ['UNBREAKABLE', 'Reach 25 consecutive hits in Stop the Dot'],
+    architect: ['ARCHITECT', 'Stack 30 blocks in Tower Balance'],
+    perfectionist: ['PERFECTIONIST', 'Five perfect results in one session'],
+    pb: ['PERSONAL BEST', 'Beat a previous record'],
+  };
+  const DAILY = [['arrow', 120, 'points'], ['dot', 12, 'points'], ['tower', 60, 'points']];
+  const dayN = () => Math.floor(Date.now() / 864e5);
+  const daily = () => { const [game, target, unit] = DAILY[dayN() % 3]; return { game, target, unit, done: d.daily.done === dayN() }; };
+  let run = [], perfects = 0;
+
+  function xp(n) {
+    const l = level(); d.xp += n; save();
+    if (level() > l) { A.fx.toast('LEVEL ' + level(), 'Level up'); A.audio.play('pb'); }
+    A.ui.refresh();
+  }
+  function unlock(id) {
+    if (d.ach[id]) return;
+    d.ach[id] = Date.now(); run.push(id); xp(50);
+    A.fx.toast(ACH[id][0], ACH[id][1]); A.audio.play('pb');
+  }
+  function perfect() { if (++perfects === 5) unlock('perfectionist'); }
+  function begin() { run = []; }
+  const runBest = () => (run.length ? ACH[run[run.length - 1]][0] : null);
+  // Called once at the end of every run. Returns {pb, best}.
+  function finish(game, score) {
+    const old = d.rec[game] || 0, pb = score > old && old > 0;
+    if (score > old) d.rec[game] = score;
+    const s = d.stats[game] = d.stats[game] || { plays: 0, total: 0 };
+    s.plays++; s.total += score;
+    if (pb) { unlock('pb'); A.audio.play('pb'); }
+    const dl = daily();
+    if (dl.game === game && score >= dl.target && !dl.done) { d.daily.done = dayN(); xp(150); A.fx.toast('DAILY COMPLETE', '+150 XP'); }
+    xp(Math.round(score / 2)); save();
+    return { pb, best: d.rec[game] };
+  }
+  return { data: () => d, save, level, xp, unlock, perfect, begin, runBest, finish, daily, ACH, floor: l => 60 * (l - 1) ** 2 };
+})();
+
+// Shared UI helpers: game-over panel, counters, input binding, game loop.
+A.ui = {
+  refresh() {
+    const d = A.store.data(), l = A.store.level(), lo = A.store.floor(l), hi = A.store.floor(l + 1);
+    document.getElementById('lvn').textContent = 'LV ' + l;
+    document.getElementById('lvb').style.width = ((d.xp - lo) / (hi - lo) * 100) + '%';
+    const dl = A.store.daily(), g = A.games[dl.game];
+    document.getElementById('daily').innerHTML = `Daily challenge: reach <b>${dl.target}</b> ${dl.unit} in <b>${g.name}</b> ${dl.done ? '— complete' : '(+150 XP)'}`;
+    document.getElementById('achs').innerHTML = Object.entries(A.store.ACH).map(([k, v]) => `<p class="${d.ach[k] ? 'got' : ''}"><b>${v[0]}</b> ${v[1]}${d.ach[k] ? ' — unlocked' : ''}</p>`).join('') +
+      Object.keys(A.games).map(k => `<p>${A.games[k].name}: best ${d.rec[k] || 0}, ${(d.stats[k] || { plays: 0 }).plays} runs</p>`).join('');
+  },
+  // Animate a number up to its new value.
+  count(el, to) {
+    const from = +el.textContent || 0, t0 = performance.now();
+    (function step(t) {
+      const p = Math.min((t - t0) / 350, 1);
+      el.textContent = Math.round(from + (to - from) * p);
+      if (p < 1) requestAnimationFrame(step);
+    })(t0);
+  },
+  over(root, o) {
+    const e = document.createElement('div'), ach = A.store.runBest();
+    e.className = 'over';
+    e.innerHTML = `<h2>${o.title}</h2><div class="big">${o.score}</div>${o.pb ? '<div class="pb">NEW PERSONAL BEST</div>' : ''}<p>Personal best <b>${o.best}</b></p><ul>${o.notes.map(n => `<li>${n}</li>`).join('')}</ul>${ach ? `<div class="ach">Achievement: ${ach}</div>` : ''}<button class="play">PLAY AGAIN</button>`;
+    e.querySelector('button').onclick = o.again;
+    root.appendChild(e); e.querySelector('button').focus();
+  },
+};
+// Tap/click on element or Space key triggers fn (with a short lockout after restarts).
+A.bind = (el, fn) => {
+  const go = () => { if (performance.now() >= A.lockUntil) fn(); };
+  const p = e => { if (e.target.closest('button')) return; e.preventDefault(); go(); };
+  const k = e => { if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) go(); } };
+  el.addEventListener('pointerdown', p); addEventListener('keydown', k);
+  return () => { el.removeEventListener('pointerdown', p); removeEventListener('keydown', k); };
+};
+A.loop = fn => {
+  let id, last = performance.now();
+  const f = t => { fn(Math.min((t - last) / 1000, .05)); last = t; id = requestAnimationFrame(f); };
+  id = requestAnimationFrame(f);
+  return () => cancelAnimationFrame(id);
+};
+
+Object.assign(A.ui, {
+  // Golden glow around the play area that grows with the current streak.
+  glow(el, n) { el.style.boxShadow = n > 1 ? `0 0 ${Math.min(n * 3, 48)}px ${Math.min(n * .5, 18)}px rgba(255,182,46,${Math.min(.15 + n * .03, .6)})` : 'none'; },
+  // Fires once per run when the score passes the stored record.
+  beating(st, game, score, x, y) {
+    const b = A.store.data().rec[game] || 0;
+    if (!st.passed && b > 0 && score > b) { st.passed = true; A.fx.pop('BEATING YOUR BEST!', 'perfect', x, y); A.audio.play('pb'); }
+  },
+  // Floating note after a run ends: new record, or how far from the record.
+  endNote(score, before, pb, cv) {
+    const [x, y] = A.fx.at(cv, cv.width / 2, cv.height * .18);
+    if (pb) setTimeout(() => A.fx.pop('NEW PERSONAL BEST!', 'perfect', x, y), 450);
+    else if (before > 0 && score >= before * .6 && score < before) setTimeout(() => A.fx.pop((before - score) + ' TO BEAT YOUR BEST', 'close', x, y), 600);
+  },
+});
+
+// ARROW RUSH — stop the arrow inside a shrinking zone. Rating = distance from center / zone half-width.
+(() => {
+  // [label, css class, max ratio, base points]
+  const RATE = [['PERFECT!', 'perfect', .1, 10], ['EXCELLENT!', 'excellent', .3, 7], ['GREAT!', 'great', .55, 5], ['GOOD!', 'good', 1, 3]];
+  const CLOSE_RATIO = 1.6, DEAD_CENTER = .002, W = 800, H = 240, X0 = 40, TRACK = W - 80;
+  let root, cv, c, st, stopLoop, unbind;
+  const $ = id => root.querySelector('#' + id);
+
+  function zoneFor(lvl) { return Math.max(.004, Math.pow(.85, lvl - 1)); }
+  function nextZone() {
+    st.zone = zoneFor(st.lvl);
+    const m = Math.min(.03, (1 - st.zone) / 2);
+    st.center = st.zone / 2 + m + Math.random() * (1 - st.zone - 2 * m);
+  }
+  function reset() {
+    st = { lvl: 1, score: 0, streak: 0, maxStreak: 0, pos: 0, dir: 1, over: false, last: null, smallest: 1 };
+    nextZone(); A.store.begin(); A.audio.pitch = 1; A.ui.glow(cv, 0);
+    root.querySelector('.over')?.remove();
+    $('s').textContent = 0; $('k').textContent = 0; hud();
+  }
+  function hud() {
+    $('l').textContent = st.lvl;
+    $('b').textContent = A.store.data().rec.arrow || 0;
+  }
+  const SPEED = .8; // track-lengths per second; constant, difficulty comes only from the shrinking zone
+  const speed = () => SPEED;
+  function update(dt) {
+    if (!st.over) {
+      st.pos += st.dir * speed() * dt;
+      if (st.pos > 1) { st.pos = 1; st.dir = -1; } else if (st.pos < 0) { st.pos = 0; st.dir = 1; }
+    }
+    draw();
+  }
+  function stop() {
+    if (st.over) return;
+    const d = Math.abs(st.pos - st.center), r = d / (st.zone / 2);
+    const rate = RATE.find(x => r <= x[2]);
+    const [px, py] = A.fx.at(cv, X0 + st.pos * TRACK, H / 2);
+    st.last = { pos: st.pos, ok: !!rate };
+    A.audio.play('tick');
+    if (!rate) return fail(r <= CLOSE_RATIO, px, py);
+    A.audio.pitch = 1 + Math.min(st.lvl - 1, 24) * .03;
+    const pts = rate[3] * st.lvl;
+    st.score += pts; A.ui.count($('s'), st.score); A.ui.beating(st, 'arrow', st.score, px, py - 100);
+    A.fx.pop(rate[0], rate[1], px, py - 50);
+    if (rate[1] === 'perfect') {
+      st.streak++; st.maxStreak = Math.max(st.maxStreak, st.streak); A.store.perfect();
+      A.audio.play('perfect'); A.fx.burst(px, py, 60, '#ffb62e', 8); A.fx.flash(); A.fx.shake(cv, 6);
+    } else {
+      st.streak = 0; A.audio.play(r <= .3 ? 'great' : 'good'); A.fx.burst(px, py, r <= .3 ? 24 : 10, '#4fd1ff', 4);
+    }
+    $('k').textContent = st.streak;
+    if (d <= DEAD_CENTER) A.store.unlock('deadcenter');
+    if (st.zone < .01) A.store.unlock('sharp');
+    st.smallest = Math.min(st.smallest, st.zone);
+    A.store.xp(Math.max(1, Math.round(pts / 2)));
+    st.lvl++; nextZone(); hud(); A.ui.glow(cv, st.lvl - 1);
+    if ((st.lvl - 1) % 5 === 0) setTimeout(() => { const [mx, my] = A.fx.at(cv, W / 2, 40); A.fx.pop('LEVEL ' + st.lvl + '!', 'great', mx, my); }, 350);
+  }
+  function fail(close, px, py) {
+    st.over = true; A.audio.pitch = 1; A.ui.glow(cv, 0); A.lockUntil = performance.now() + 450; // brief lockout so a late tap doesn't restart
+    A.fx.pop(close ? 'CLOSE!' : 'MISS!', close ? 'close' : 'miss', px, py - 50);
+    A.audio.play('fail'); A.fx.shake(cv, close ? 4 : 10); A.fx.burst(px, py, 20, close ? '#ff8a3d' : '#ff5470', 4);
+    const before = A.store.data().rec.arrow || 0, f = A.store.finish('arrow', st.score);
+    A.ui.endNote(st.score, before, f.pb, cv);
+    $('b').textContent = f.best; A.ui.refresh();
+  }
+  function restart() { A.lockUntil = performance.now() + 300; reset(); }
+  function draw() {
+    c.clearRect(0, 0, W, H);
+    c.fillStyle = '#2a2d42'; c.fillRect(X0, H / 2 - 3, TRACK, 6);
+    const zx = X0 + (st.center - st.zone / 2) * TRACK, zw = Math.max(st.zone * TRACK, 3), pulse = 6 + 3 * Math.sin(performance.now() / 180);
+    c.shadowColor = '#5ee59a'; c.shadowBlur = pulse; c.fillStyle = '#5ee59a'; c.fillRect(zx, H / 2 - 22, zw, 44); c.shadowBlur = 0;
+    c.fillStyle = '#11121c'; c.fillRect(X0 + st.center * TRACK - .75, H / 2 - 22, 1.5, 44); // exact center mark
+    const x = X0 + st.pos * TRACK;
+    if (st.over) { c.fillStyle = '#8a8ea8'; c.font = '600 18px "Chakra Petch",sans-serif'; c.textAlign = 'center'; c.fillText(`Score ${st.score}  ·  Best ${A.store.data().rec.arrow}  ·  Press SPACE to play again`, W / 2, H - 22); }
+    c.fillStyle = st.over ? '#ff5470' : '#ffb62e';
+    c.beginPath(); c.moveTo(x, H / 2 - 30); c.lineTo(x - 11, H / 2 - 56); c.lineTo(x + 11, H / 2 - 56); c.closePath(); c.fill();
+  }
+  A.games.arrow = {
+    name: 'Arrow Rush',
+    init(r) {
+      root = r;
+      root.innerHTML = `<div class="hud"><span>SCORE <b id="s">0</b></span><span>LEVEL <b id="l">1</b></span><span>PERFECT STREAK <b id="k">0</b></span><span>BEST <b id="b"></b></span></div><canvas class="game" width="${W}" height="${H}"></canvas><p class="hint">Click, tap or press SPACE to stop the arrow. After a miss, press SPACE to play again.</p>`;
+      cv = root.querySelector('canvas'); c = cv.getContext('2d');
+    },
+    start() { reset(); unbind = A.bind(root, () => (st.over ? restart() : stop())); stopLoop = A.loop(update); },
+    stop() { unbind(); stopLoop(); },
+  };
+})();
+
+// STOP THE DOT — tap when the dot crosses the target arc. Rating = angular distance / target half-width.
+(() => {
+  // [label, css class, max ratio, base points]
+  const RATE = [['BULLSEYE!', 'bullseye', .12, 5], ['PERFECT!', 'perfect', .4, 3], ['EXCELLENT!', 'excellent', .7, 2], ['GOOD!', 'good', 1, 1]];
+  const S = 520, CX = S / 2, R = 190, TAU = Math.PI * 2;
+  let root, cv, c, st, stopLoop, unbind;
+  const $ = id => root.querySelector('#' + id);
+  const angDiff = (a, b) => Math.abs(((a - b + Math.PI * 3) % TAU) - Math.PI);
+
+  const width = n => Math.max(.14, .7 * Math.pow(.95, n));
+  const speed = n => (1.6 + Math.min(n, 40) * .04) * (n % 3 === 2 ? 1.15 : 1);
+  function nextTarget() {
+    const gap = 1.4 + Math.random() * 1.8; // always a meaningful travel distance ahead
+    st.t = { a: (st.ang + st.dir * gap + TAU) % TAU, w: width(st.n) };
+    st.entered = false;
+  }
+  function reset() {
+    st = { n: 0, score: 0, ang: 0, dir: 1, over: false, bulls: 0, pulse: 0 };
+    nextTarget(); A.store.begin(); A.audio.pitch = 1; A.ui.glow(cv, 0);
+    root.querySelector('.over')?.remove();
+    $('s').textContent = 0; $('k').textContent = 0; $('b').textContent = A.store.data().rec.dot || 0;
+  }
+  function update(dt) {
+    if (!st.over) {
+      st.ang = (st.ang + st.dir * speed(st.n) * dt + TAU) % TAU;
+      const inside = angDiff(st.ang, st.t.a) <= st.t.w / 2;
+      if (inside) st.entered = true;
+      else if (st.entered) { // dot travelled all the way through the target
+        const [px, py] = A.fx.at(cv, CX + Math.cos(st.t.a) * R, CX + Math.sin(st.t.a) * R);
+        miss(px, py);
+      }
+    }
+    st.pulse = Math.max(0, st.pulse - dt * 3);
+    draw();
+  }
+  function tap() {
+    const d = angDiff(st.ang, st.t.a), r = d / (st.t.w / 2), rate = RATE.find(x => r <= x[2]);
+    const [px, py] = A.fx.at(cv, CX + Math.cos(st.t.a) * R, CX + Math.sin(st.t.a) * R);
+    if (!rate) return miss(px, py);
+    st.n++; st.pulse = 1; A.audio.pitch = 1 + Math.min(st.n, 24) * .03;
+    st.score += rate[3] * (1 + Math.floor(st.n / 10)); // deterministic streak multiplier
+    A.ui.count($('s'), st.score); $('k').textContent = st.n; A.ui.glow(cv, st.n); A.ui.beating(st, 'dot', st.score, px, py - 90);
+    if ([5, 10, 15, 20, 25, 30, 40, 50].includes(st.n)) setTimeout(() => { const [mx, my] = A.fx.at(cv, CX, 70); A.fx.pop(st.n + ' STREAK!', 'great', mx, my); }, 350);
+    A.fx.pop(rate[0], rate[1], px, py - 30);
+    if (rate[1] === 'bullseye') { st.bulls++; A.audio.play('perfect'); A.fx.burst(px, py, 70, '#ffb62e', 8); A.fx.flash(); A.fx.shake(cv, 6); }
+    else if (rate[1] === 'perfect') { A.store.perfect(); A.audio.play('perfect'); A.fx.burst(px, py, 40, '#ffb62e', 6); }
+    else { A.audio.play(rate[1] === 'excellent' ? 'great' : 'good'); A.fx.burst(px, py, 14, '#4fd1ff', 4); }
+    if (st.n === 25) A.store.unlock('unbreakable');
+    A.store.xp(rate[3]);
+    st.dir *= -1; // a hit bounces the dot back the other way
+    nextTarget();
+  }
+  function miss(px, py) {
+    st.over = true; A.audio.pitch = 1; A.ui.glow(cv, 0); A.lockUntil = performance.now() + 450;
+    A.fx.pop('STREAK LOST!', 'miss', px, py - 30); A.audio.play('fail'); A.fx.shake(cv, 12); A.fx.flash(.15); A.fx.burst(px, py, 30, '#ff5470', 5);
+    const before = A.store.data().rec.dot || 0, f = A.store.finish('dot', st.score), sd = A.store.data().stats;
+    sd.dot.bestStreak = Math.max(sd.dot.bestStreak || 0, st.n); A.store.save();
+    A.ui.endNote(st.score, before, f.pb, cv);
+    $('b').textContent = f.best; A.ui.refresh();
+  }
+  function restart() { A.lockUntil = performance.now() + 300; reset(); }
+  function draw() {
+    c.clearRect(0, 0, S, S);
+    c.lineWidth = 6; c.strokeStyle = '#2a2d42'; c.beginPath(); c.arc(CX, CX, R, 0, TAU); c.stroke();
+    c.lineWidth = 16 + st.pulse * 8; c.strokeStyle = '#5ee59a'; c.shadowColor = '#5ee59a'; c.shadowBlur = 8 + st.pulse * 20;
+    c.beginPath(); c.arc(CX, CX, R, st.t.a - st.t.w / 2, st.t.a + st.t.w / 2); c.stroke(); c.shadowBlur = 0;
+    c.fillStyle = st.over ? '#ff5470' : '#ffb62e';
+    c.beginPath(); c.arc(CX + Math.cos(st.ang) * R, CX + Math.sin(st.ang) * R, 11, 0, TAU); c.fill();
+    if (st.over) { c.fillStyle = '#8a8ea8'; c.font = '600 18px "Chakra Petch",sans-serif'; c.textAlign = 'center'; c.fillText(`Score ${st.score}  ·  Best ${A.store.data().rec.dot}  ·  Press SPACE to play again`, CX, S - 24); }
+    c.fillStyle = '#f1eee6'; c.font = '700 64px "Chakra Petch",sans-serif'; c.textAlign = 'center'; c.fillText(st.n, CX, CX + 20);
+  }
+  A.games.dot = {
+    name: 'Stop the Dot',
+    init(r) {
+      root = r;
+      root.innerHTML = `<div class="hud"><span>SCORE <b id="s">0</b></span><span>STREAK <b id="k">0</b></span><span>BEST <b id="b"></b></span></div><canvas class="game" width="${S}" height="${S}" style="max-width:520px;margin:auto"></canvas><p class="hint">Tap or press SPACE when the dot is on the green target. It bounces back on a hit. Miss or let it pass through and the dot stops: press SPACE to restart.</p>`;
+      cv = root.querySelector('canvas'); c = cv.getContext('2d');
+    },
+    start() { reset(); unbind = A.bind(root, () => (st.over ? restart() : tap())); stopLoop = A.loop(update); },
+    stop() { unbind(); stopLoop(); },
+  };
+})();
+
+// TOWER BALANCE — real rigid-body physics (Matter.js). Quality is measured from where the block actually settles.
+(() => {
+  const { Engine, Bodies, Body, Composite, Events } = Matter;
+  const W = 480, H = 720, G = 640; // canvas size, ground line (world y)
+  const stars = Array.from({ length: 50 }, (_, i) => ({ x: (i * 97) % 480, y: (i * 53) % 720, r: 1 + (i % 3) * .6 }));
+  const CLOUDS = [[80, 180, .4], [330, 300, .5], [200, 90, .3], [420, 520, .6]];
+  let bestH = 0, root, cv, c, eng, ground, base, blocks, cur, st, cam, acc, stopLoop, unbind;
+  const $ = id => root.querySelector('#' + id);
+
+  const dims = i => ({ w: Math.max(48, 150 - i * 4), h: 28 + (i % 3) * 6 });
+  const craneX = w => W / 2 + Math.sin(st.t * Math.min(1.3 + st.n * .05, 3)) * (W / 2 - w / 2 - 20);
+  const tilt = a => Math.abs(Math.atan2(Math.sin(2 * a), Math.cos(2 * a))) / 2; // deviation from flat
+
+  function reset() {
+    if (eng) Composite.clear(eng.world, false);
+    eng = Engine.create({ positionIterations: 10, velocityIterations: 8 }); eng.gravity.y = 1.1;
+    ground = Bodies.rectangle(W / 2, G + 30, W * 3, 60, { isStatic: true, friction: 1 });
+    Composite.add(eng.world, ground);
+    Events.on(eng, 'collisionStart', onHit);
+    base = Bodies.rectangle(W / 2, G - 17, 170, 34, { friction: .9, frictionStatic: 1, restitution: 0, density: .002 });
+    Composite.add(eng.world, base);
+    blocks = [{ body: base, w: 170, h: 34 }]; cur = null; cam = 0; acc = 0; A.store.begin(); bestH = (A.store.data().stats.tower || {}).bestHeight || 0; A.audio.pitch = 1; A.ui.glow(cv, 0);
+    st = { height: 0, combo: 0, maxCombo: 0, spawn: 0, n: 0, score: 0, t: 0, over: false, collapsing: 0, perfects: 0, wobbles: 0 };
+    root.querySelector('.over')?.remove();
+    $('n').textContent = 0; $('c').textContent = 0; $('s').textContent = 0; $('h').textContent = 0; $('b').textContent = A.store.data().rec.tower || 0;
+  }
+  function onHit(e) {
+    for (const p of e.pairs) {
+      const other = p.bodyA === ground ? p.bodyB : p.bodyB === ground ? p.bodyA : null;
+      if (other && other !== base) collapse(); // only the starting block may touch the ground
+      const v = Math.hypot(p.bodyA.velocity.x - p.bodyB.velocity.x, p.bodyA.velocity.y - p.bodyB.velocity.y);
+      if (v > 1.2) A.audio.play('thud', Math.min(v / 8, 1));
+      if (cur && (p.bodyA === cur.body || p.bodyB === cur.body)) cur.touched = true;
+    }
+  }
+  function drop() {
+    if (st.over || cur || st.collapsing) return;
+    const { w, h } = dims(st.n), x = craneX(w);
+    const body = Bodies.rectangle(x, 70 - cam, w, h, { friction: .9, frictionStatic: 1, restitution: 0, density: .002 });
+    Composite.add(eng.world, body);
+    cur = { body, w, h, touched: false, maxTilt: 0, settled: 0, t: 0 };
+    A.audio.play('tick');
+  }
+  function land() {
+    const b = cur.body, ref = blocks[blocks.length - 1];
+    const off = Math.abs(b.position.x - ref.body.position.x) / ((cur.w + ref.w) / 2);
+    const wobbly = cur.maxTilt > .25;
+    let label, cls, pts, snd;
+    if (off <= .06 && !wobbly) [label, cls, pts, snd] = ['PERFECT PLACEMENT!', 'perfect', 10, 'perfect'];
+    else if (off <= .2 && !wobbly) [label, cls, pts, snd] = ['WELL BALANCED!', 'great', 6, 'great'];
+    else if (off <= .5 && !wobbly) [label, cls, pts, snd] = ['NICE DROP!', 'good', 3, 'good'];
+    else [label, cls, pts, snd] = ['UNSTABLE!', 'close', 1, 'good'];
+    st.combo = cls === 'perfect' ? st.combo + 1 : cls === 'great' ? st.combo : 0; // well balanced keeps the chain alive
+    st.maxCombo = Math.max(st.maxCombo, st.combo);
+    const mult = 1 + Math.floor(st.combo / 3);
+    pts = pts * mult + (wobbly ? 5 : 0); // surviving a wobble earns a bonus
+    blocks.push({ body: b, w: cur.w, h: cur.h, flash: 1 });
+    st.n++; st.score += pts; st.spawn = 0; A.audio.pitch = 1 + Math.min(st.n, 24) * .03;
+    if (cls === 'perfect') { st.perfects++; A.store.perfect(); }
+    const [px, py] = A.fx.at(cv, b.position.x, b.position.y + cam);
+    A.fx.pop(label, cls, px, py - 30); A.audio.play(snd);
+    A.fx.burst(px, py + cur.h / 2, 10, '#8a8ea8', 2); // landing dust
+    if (cls === 'perfect') { A.fx.burst(px, py, 40, '#ffb62e', 6); A.fx.flash(.2); }
+    if (wobbly) { st.wobbles++; A.fx.shake(cv, 7); setTimeout(() => A.fx.pop('SURVIVED! +5', 'close', px, py - 90), 250); }
+    if (st.combo >= 3 && st.combo % 3 === 0) setTimeout(() => { A.fx.pop('COMBO x' + mult, 'excellent', px, py - 90); A.audio.play('great'); }, 250);
+    if (st.n % 5 === 0) setTimeout(() => { const [mx, my] = A.fx.at(cv, W / 2, 80); A.fx.pop(st.n + ' BLOCKS!', 'great', mx, my); A.fx.burst(mx, my, 30, '#5ee59a', 6); }, 500);
+    A.fx.shake(cv, 2);
+    A.ui.count($('s'), st.score); $('n').textContent = st.n; $('c').textContent = st.combo;
+    if (!A.fx.rm) $('c').animate([{ transform: 'scale(1.7)' }, { transform: 'none' }], { duration: 260 });
+    st.height = Math.round((G - Math.min(...blocks.map(k => k.body.bounds.min.y))) / 10); $('h').textContent = st.height;
+    A.ui.glow(cv, st.combo * 2); A.ui.beating(st, 'tower', st.score, px, py - 120);
+    if (bestH > 0 && st.height > bestH && !st.recShown) { st.recShown = true; setTimeout(() => { const [hx, hy] = A.fx.at(cv, W / 2, 120); A.fx.pop('HEIGHT RECORD!', 'perfect', hx, hy); A.audio.play('pb'); A.fx.burst(hx, hy, 50, '#ffb62e', 7); }, 500); }
+    if (st.n === 30) A.store.unlock('architect');
+    A.store.xp(pts); cur = null;
+  }
+  function collapse() {
+    if (st.collapsing) return;
+    st.collapsing = 1; A.audio.pitch = 1; A.ui.glow(cv, 0); A.fx.pop('TOWER COLLAPSED!', 'miss'); A.audio.play('fail'); A.fx.shake(cv, 12);
+    setTimeout(over, 1500);
+  }
+  function over() {
+    st.over = true;
+    const before = A.store.data().rec.tower || 0, f = A.store.finish('tower', st.score), sd = A.store.data().stats.tower;
+    sd.bestHeight = Math.max(sd.bestHeight || 0, st.height); A.store.save();
+    A.ui.endNote(st.score, before, f.pb, cv);
+    A.ui.over(root, { title: 'TOWER COLLAPSED', score: st.score, best: f.best, pb: f.pb, again: restart,
+      notes: [`Blocks stacked: ${st.n}`, `Height: ${st.height} (best ${sd.bestHeight})`, `Perfect placements: ${st.perfects} (best combo ${st.maxCombo})`, `Near-disasters survived: ${st.wobbles}`] });
+    A.ui.refresh();
+  }
+  function update(dt) {
+    st.t += dt; st.spawn += dt;
+    for (acc += dt; acc >= 1 / 60; acc -= 1 / 60) Engine.update(eng, 1000 / 60);
+    if (cur) {
+      const b = cur.body; cur.t += dt; cur.maxTilt = Math.max(cur.maxTilt, tilt(b.angle));
+      cur.settled = b.speed < .25 && Math.abs(b.angularSpeed) < .01 ? cur.settled + dt : 0;
+      if (cur.touched && (cur.settled > .5 || cur.t > 7)) land();
+    }
+    const all = blocks.map(k => k.body).concat(cur ? [cur.body] : []);
+    if (all.some(b => b.position.y > G + 90)) collapse();
+    const top = blocks.length ? Math.min(...blocks.map(k => k.body.bounds.min.y)) : G;
+    cam += (Math.max(0, (G - top) - 340) - cam) * Math.min(1, dt * 3); // smooth camera follow
+    draw();
+  }
+  function poly(b) { c.beginPath(); b.vertices.forEach((v, i) => (i ? c.lineTo(v.x, v.y) : c.moveTo(v.x, v.y))); c.closePath(); }
+  function draw() {
+    const p = Math.min(1, cam / 2200), mix = (a, b) => a + (b - a) * p; // 0 = ground level, 1 = deep space
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `hsl(${mix(205, 250)},${mix(70, 55)}%,${mix(52, 5)}%)`);
+    g.addColorStop(1, `hsl(${mix(30, 235)},${mix(80, 45)}%,${mix(70, 16)}%)`);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.fillStyle = `rgba(255,255,255,${p * .8})`;
+    for (const s of stars) c.fillRect(s.x, (s.y + cam * (.1 + s.r * .08)) % H, s.r, s.r);
+    c.fillStyle = `rgba(255,255,255,${(1 - p) * .35})`;
+    for (const [x, y, k] of CLOUDS) { c.beginPath(); c.ellipse(x, ((y + cam * k) % (H + 80)) - 40, 70, 16, 0, 0, 6.283); c.fill(); }
+    c.save(); c.translate(0, cam);
+    // height ruler: a line every 5 units, labelled; every 10 is brighter
+    c.font = '600 12px "Chakra Petch",sans-serif'; c.textAlign = 'left';
+    for (let k = Math.max(1, Math.floor((G - (H - cam)) / 50)); k <= Math.ceil((G + cam) / 50); k++) {
+      const y = G - k * 50, major = k % 2 === 0;
+      c.strokeStyle = `rgba(255,255,255,${major ? .3 : .12})`; c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke();
+      c.fillStyle = `rgba(255,255,255,${major ? .7 : .4})`; c.fillText(k * 5, 8, y - 4);
+    }
+    if (bestH > 0) { // your record height
+      const y = G - bestH * 10; c.setLineDash([8, 6]); c.strokeStyle = '#ffb62e'; c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); c.setLineDash([]);
+      c.fillStyle = '#ffb62e'; c.textAlign = 'right'; c.fillText('BEST ' + bestH, W - 8, y - 5); c.textAlign = 'left';
+    }
+    c.fillStyle = '#35503f'; c.fillRect(0, G, W, 200); c.fillStyle = '#4c7a55'; c.fillRect(0, G, W, 6);
+    blocks.forEach((k, i) => {
+      poly(k.body); c.fillStyle = `hsl(${200 + (i * 11) % 120},60%,58%)`; c.fill();
+      if (k.flash > 0) { c.fillStyle = `rgba(255,255,255,${k.flash * .7})`; c.fill(); k.flash = Math.max(0, k.flash - .04); }
+    });
+    if (cur) { poly(cur.body); c.fillStyle = 'hsl(40,90%,62%)'; c.fill(); }
+    c.restore();
+    if (!cur && !st.over && !st.collapsing) { // block waiting on the crane
+      const { w, h } = dims(st.n), sp = Math.min(1.3 + st.n * .05, 3), x = craneX(w);
+      const top = Math.min(...blocks.map(k => k.body.bounds.min.y)) + cam;
+      c.setLineDash([4, 6]); c.strokeStyle = '#ffffff30'; c.beginPath(); c.moveTo(x, 70 + h / 2); c.lineTo(x, top); c.stroke(); c.setLineDash([]);
+      c.save(); c.translate(x, 70); c.rotate(Math.cos(st.t * sp) * .12); const s = Math.min(1, st.spawn * 5); c.scale(s, s);
+      c.strokeStyle = '#8a8ea8'; c.beginPath(); c.moveTo(0, -70); c.lineTo(0, -h / 2); c.stroke();
+      c.fillStyle = '#ffb62e'; c.fillRect(-w / 2, -h / 2, w, h); c.restore();
+    }
+  }
+  function restart() { A.lockUntil = performance.now() + 300; reset(); }
+  A.games.tower = {
+    name: 'Tower Balance',
+    init(r) {
+      root = r;
+      root.innerHTML = `<div class="hud"><span>BLOCKS <b id="n">0</b></span><span>HEIGHT <b id="h">0</b></span><span>COMBO <b id="c">0</b></span><span>SCORE <b id="s">0</b></span><span>BEST <b id="b"></b></span></div><canvas class="game" width="${W}" height="${H}" style="max-width:480px;margin:auto"></canvas><p class="hint">Tap, click or press SPACE to drop. Chain PERFECT drops for combo multipliers. Stack on the starting block. If any other block touches the ground, you lose.</p>`;
+      cv = root.querySelector('canvas'); c = cv.getContext('2d');
+    },
+    start() { reset(); unbind = A.bind(root, () => (st.over ? restart() : drop())); stopLoop = A.loop(update); },
+    stop() { unbind(); stopLoop(); },
+  };
+})();
+
+// App shell: tabs, settings, achievements panel.
+(() => {
+  const stage = document.getElementById('stage'), tabs = document.getElementById('tabs');
+  const d = A.store.data();
+  let current = null;
+  function open(id) {
+    if (current) A.games[current].stop();
+    current = id; stage.innerHTML = '';
+    A.games[id].init(stage); A.games[id].start();
+    [...tabs.children].forEach(b => b.classList.toggle('on', b.dataset.id === id));
+    document.activeElement.blur();
+  }
+  Object.keys(A.games).forEach(id => {
+    const b = document.createElement('button');
+    b.textContent = A.games[id].name; b.dataset.id = id; b.onclick = () => open(id);
+    tabs.appendChild(b);
+  });
+  const vol = document.getElementById('vol'), sfx = document.getElementById('sfx');
+  vol.value = d.set.vol; sfx.checked = d.set.sfx;
+  vol.oninput = () => { d.set.vol = +vol.value; A.audio.setVol(); A.store.save(); };
+  sfx.onchange = () => { d.set.sfx = sfx.checked; A.store.save(); };
+  document.getElementById('trophy').onclick = () => { const a = document.getElementById('achs'); a.hidden = !a.hidden; };
+  A.ui.refresh();
+  open(A.store.daily().game);
+})();
+</script></body></html>
